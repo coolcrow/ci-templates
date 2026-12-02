@@ -271,7 +271,8 @@ polystudio_storage_data / captureli-license_license_data）、旧容器全部清
 挂载进容器；pymall web 走独立的 pymall-web-1 容器。
 
 **治理决策（用户 08-28 拍板）**：nc/inven 前端源码并入部署仓库 + **双向
-paths 条件触发**（改后端不碰前端、反之亦然）；portrait 前端暂缓（未实施）。
+paths 条件触发**（改后端不碰前端、反之亦然）；~~portrait 前端暂缓（未实施）~~
+→ ✅ portrait 前端已于 2026-12-02 补齐（见文末备忘）。
 → 此后前端开发在部署仓库进行（name_culture / inven-monitor），
 旧开发仓库 name-culture / inven_monitor_saas 转遗留（建议归档）。
 
@@ -495,3 +496,50 @@ docker run -d --name nc_nginx \
 - CVM 已备：~/retireclock-nginx.conf（4443 ssl proxy_protocol → 172.20.0.1:8106）、
   ~/retireclock-public.sh（DNS 检查→acme standalone 8104 签证→install-cert→激活→自检）
 - 激活条件：DNSPod 手工加 A 记录 retireclock.aibolt.tech → 43.139.120.168 后跑一键脚本
+
+### portrait CI/CD 补齐备忘（2026-12-02）
+
+背景：后端 08-28 已迁移在跑，但本地开发仓库（/mnt/data/projects/portrait，含
+38 个测试文件+frontend+miniprogram+docs）与 GitHub 部署仓库（仅 90 文件后端）
+两条断头历史；前端（admin+H5）一直 deploy.sh 手动 rsync；Sep 7 双流水线失败
+（网络层）无人跟进。本次一次收口：
+
+- **仓库合并**：本地 master → main，`git merge origin/main --allow-unrelated-histories`
+  （backend/app 两边逐字节一致零风险；Dockerfile 取服务器版带清华源；conftest
+  手工合并 = 服务器版 env 兜底+sys.path 注入 + 本地版 client fixture）
+- **完整测试入 CI**：166 例全 mock（5.7s，无外部依赖），`needs-mysql: false`
+  维持；backend-cd 加 `paths: [backend/**]` 双向隔离（nc 同款）
+- **deploy-web.yml**：admin（vue-tsc+vite）+ H5（uni build）GH-hosted 双构建 →
+  scp → rsync 到 CVM portrait-admin/portrait-h5 → version.txt 公网验证
+  （https://portrait.aibolt.tech/version.txt + /admin/version.txt）
+- **CVM 三件 secret**：复用本机 `~/.ssh/tokensuit_cvm`（GH-hosted runner 公网
+  直连 CVM sshd，与 Mac id_rsa 等价）
+- **h5/ 构建产物目录退役**：产物入库是反模式（smilerz 08-30 手改产物塞 favicon
+  即其恶果——源码链路缺失的无奈）；favicon 回源 miniprogram/public/ + index.html
+- dev 分支同步至 f57d4c1，快速通道恢复可用
+
+**坑（通用级，全平台受益）**：
+
+- 坑①（buildx 拉取根因，修复两次历史失败）：国内递归 DNS 对
+  auth.docker.io/registry-1.docker.io **全量投毒**（返回 Twitter/Facebook 段假
+  IP，连 223.5.5.5 都投毒），且 buildkit 的 registry auth 拉取**无视 builder
+  的 HTTPS_PROXY env** 直连假 IP → 间歇性构建失败（2026-09-07、2026-12-02
+  portrait 两次同因；08-30 成功纯属当天 DNS 碰巧干净）。**唯一稳定通道 =
+  registry mirror**（docker.m.daocloud.io / docker.1ms.run 域名不受投毒、
+  直连 401 正常）。修复：`docker buildx rm shared --keep-state` 后带
+  `--config ~/buildkitd-shared.toml`（mirror 配置）重建；中央模板 builder
+  创建步已加同款配置（c0e59cb）——**存量 builder 必须手动重建才生效**
+- 坑②：mirror 后基础镜像 tag digest 与旧直拉不同 → 层缓存一次性全失效 →
+  全量重构建+重推 ghcr（1.5GB 超 25min job 超时×2；中断的 blob 上传不提交、
+  每次全新推，**重跑不续传**——retireclock 的"续传"结论对其 250MB 体量成立、
+  对 GB 级不成立）。兜底 = polystudio 同款：本地 `--load` + Dokploy API 手动
+  部署，CI 推送后台自行磨完
+- 坑③（前端通用）：**uni build 不拷贝 vite publicDir 到产物**——favicon 等
+  public/ 静态文件必须 workflow 里显式 `cp` 进 dist 根（nc 的 uni-app H5 若
+  用到 public/ 同样中招）
+- 坑④：`~/github-pat`（gitconfig credential helper 注入用全权限 PAT）已失效
+  （401）——改 `!gh auth git-credential`（gho_ token 有 repo+workflow scope，
+  gh auth login 过即可 git push）；PAT 生命周期需人工轮换，gh CLI 会自刷新
+- mihomo 僵死重启即愈（第 N 次实证：先查代理服务再怀疑网络）
+- 数据现状备注：portrait 库 scenes/users/orders 均 0 行（packages 3）——
+  产品尚无真实数据/场景库空，与部署无关，属运营侧待办
