@@ -249,6 +249,11 @@ jobs:
       # 持久命名 builder：层缓存跨任务复用。临时 builder 每任务从 GHCR 重拉
       # ~300MB 基础镜像层（docker-container builder 不共享 daemon 镜像缓存），
       # 代理慢时构建 4~20 分钟；持久化后仅首建付费，后续全部 CACHED。
+      # --config registry mirror：国内递归 DNS 对 auth.docker.io/registry-1.docker.io
+      # 全量投毒（返回 Twitter/Facebook 段假 IP），且 buildkit 的 registry auth 拉取
+      # 无视 builder 的 HTTPS_PROXY env 直连 → mirror 是唯一稳定拉取通道
+      # （2026-09-07 / 2026-12-02 portrait 两次构建失败根因）。存量 builder 需手动
+      # `docker buildx rm shared --keep-state` 后重建才会带上此配置。
       - name: 准备持久 buildx builder（层缓存跨任务复用）
         if: (!startsWith(inputs.runner, 'ubuntu-') && !startsWith(inputs.runner, 'macos-') && !startsWith(inputs.runner, 'windows-'))
         run: |
@@ -256,8 +261,12 @@ jobs:
           if [ -n "${PROXY_URL:-}" ]; then
             OPTS="--driver-opt env.HTTPS_PROXY=${PROXY_URL} --driver-opt env.HTTP_PROXY=${PROXY_URL}"
           fi
+          cat > /tmp/buildkitd-shared.toml <<'TOML'
+          [registry."docker.io"]
+            mirrors = ["docker.m.daocloud.io", "docker.1ms.run"]
+          TOML
           docker buildx inspect shared >/dev/null 2>&1 \
-            || docker buildx create --name shared --driver docker-container $OPTS
+            || docker buildx create --name shared --driver docker-container --config /tmp/buildkitd-shared.toml $OPTS
           docker buildx use shared
 
       - uses: docker/setup-buildx-action@v3
@@ -333,6 +342,11 @@ jobs:
       # 持久命名 builder：层缓存跨任务复用。临时 builder 每任务从 GHCR 重拉
       # ~300MB 基础镜像层（docker-container builder 不共享 daemon 镜像缓存），
       # 代理慢时构建 4~20 分钟；持久化后仅首建付费，后续全部 CACHED。
+      # --config registry mirror：国内递归 DNS 对 auth.docker.io/registry-1.docker.io
+      # 全量投毒（返回 Twitter/Facebook 段假 IP），且 buildkit 的 registry auth 拉取
+      # 无视 builder 的 HTTPS_PROXY env 直连 → mirror 是唯一稳定拉取通道
+      # （2026-09-07 / 2026-12-02 portrait 两次构建失败根因）。存量 builder 需手动
+      # `docker buildx rm shared --keep-state` 后重建才会带上此配置。
       - name: 准备持久 buildx builder（层缓存跨任务复用）
         if: (!startsWith(inputs.runner, 'ubuntu-') && !startsWith(inputs.runner, 'macos-') && !startsWith(inputs.runner, 'windows-'))
         run: |
@@ -340,8 +354,12 @@ jobs:
           if [ -n "${PROXY_URL:-}" ]; then
             OPTS="--driver-opt env.HTTPS_PROXY=${PROXY_URL} --driver-opt env.HTTP_PROXY=${PROXY_URL}"
           fi
+          cat > /tmp/buildkitd-shared.toml <<'TOML'
+          [registry."docker.io"]
+            mirrors = ["docker.m.daocloud.io", "docker.1ms.run"]
+          TOML
           docker buildx inspect shared >/dev/null 2>&1 \
-            || docker buildx create --name shared --driver docker-container $OPTS
+            || docker buildx create --name shared --driver docker-container --config /tmp/buildkitd-shared.toml $OPTS
           docker buildx use shared
 
       - uses: docker/setup-buildx-action@v3
